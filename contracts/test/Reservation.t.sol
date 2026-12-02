@@ -56,7 +56,7 @@ contract ReservationTest is Test {
         uint256 requestA = spendGuard.requestPayment(agent, counterparty, 60 * SIX);
         assertTrue(requestA != 0);
 
-        (, , , , , , uint256 reserved, ) = policyRegistry.policies(agent);
+        (, , , , , , uint256 reserved, , ) = policyRegistry.policies(agent);
         assertEq(reserved, 60 * SIX);
 
         vm.prank(agent);
@@ -76,7 +76,7 @@ contract ReservationTest is Test {
         vm.prank(agent);
         assertTrue(spendGuard.requestPayment(agent, counterparty, 50 * SIX) != 0);
 
-        (, , , , , , uint256 reserved, ) = policyRegistry.policies(agent);
+        (, , , , , , uint256 reserved, , ) = policyRegistry.policies(agent);
         assertEq(reserved, 91 * SIX);
     }
 
@@ -108,9 +108,9 @@ contract ReservationTest is Test {
         vm.prank(approver);
         spendGuard.rejectPending(requestId);
 
-        (, , , , , , uint256 reserved, ) = policyRegistry.policies(agent);
+        (, , , , , , uint256 reserved, , ) = policyRegistry.policies(agent);
         assertEq(reserved, 0, "rejected request must free its headroom");
-        (, , , uint256 spent, , , , ) = policyRegistry.policies(agent);
+        (, , , uint256 spent, , , , , ) = policyRegistry.policies(agent);
         assertEq(spent, 0);
 
         // Headroom is immediately usable again.
@@ -125,7 +125,7 @@ contract ReservationTest is Test {
         vm.prank(approver);
         spendGuard.approvePending(requestId);
 
-        (, , , uint256 spent, , , uint256 reserved, ) = policyRegistry.policies(agent);
+        (, , , uint256 spent, , , uint256 reserved, , ) = policyRegistry.policies(agent);
         assertEq(spent, 60 * SIX, "approval records spend");
         assertEq(reserved, 0, "reservation released, not double-counted");
     }
@@ -137,7 +137,7 @@ contract ReservationTest is Test {
     function test_Reserve_DayBoundaryClearsReservation() public {
         vm.prank(agent);
         assertTrue(spendGuard.requestPayment(agent, counterparty, 60 * SIX) != 0);
-        (, , , , , , uint256 reserved, ) = policyRegistry.policies(agent);
+        (, , , , , , uint256 reserved, , ) = policyRegistry.policies(agent);
         assertEq(reserved, 60 * SIX);
 
         // The pending request is never resolved, but the day rolls over:
@@ -151,7 +151,7 @@ contract ReservationTest is Test {
         // counters as part of its day-rollover handling.
         vm.prank(agent);
         assertTrue(spendGuard.requestPayment(agent, counterparty, 60 * SIX) != 0);
-        (, , , , , , uint256 reservedAfter, ) = policyRegistry.policies(agent);
+        (, , , , , , uint256 reservedAfter, , ) = policyRegistry.policies(agent);
         assertEq(reservedAfter, 60 * SIX, "only the new day's reservation remains");
     }
 
@@ -175,7 +175,7 @@ contract ReservationTest is Test {
         // Same day, reservation still live, plenty of headroom: approves.
         vm.prank(approver);
         spendGuard.approvePending(requestId);
-        (, , , uint256 spent, , , , ) = policyRegistry.policies(agent);
+        (, , , uint256 spent, , , , , ) = policyRegistry.policies(agent);
         assertEq(spent, 60 * SIX);
     }
 

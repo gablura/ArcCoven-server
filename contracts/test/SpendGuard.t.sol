@@ -112,7 +112,7 @@ contract SpendGuardTest is Test {
         assertEq(requestId, 0); // Should return 0 for immediate approval
 
         // Check that spend was recorded
-        (, , , uint256 spent, , , , ) = policyRegistry.policies(agent);
+        (, , , uint256 spent, , , , , ) = policyRegistry.policies(agent);
         assertEq(spent, amount);
 
         // Check audit log
@@ -233,7 +233,7 @@ contract SpendGuardTest is Test {
         assertTrue(resolved);
 
         // Check that spend was recorded
-        (, , , uint256 spent, , , , ) = policyRegistry.policies(agent);
+        (, , , uint256 spent, , , , , ) = policyRegistry.policies(agent);
         assertEq(spent, amount);
 
         // Check audit log has 2 entries (escalated + approved)
@@ -280,7 +280,7 @@ contract SpendGuardTest is Test {
         assertTrue(resolved);
 
         // Check that spend was NOT recorded
-        (, , , uint256 spent, , , , ) = policyRegistry.policies(agent);
+        (, , , uint256 spent, , , , , ) = policyRegistry.policies(agent);
         assertEq(spent, 0);
 
         // Check audit log has 2 entries (escalated + rejected)
@@ -470,7 +470,7 @@ contract SpendGuardTest is Test {
 
         // Fail-closed: the failed transfer reverted the whole request, so
         // nothing was recorded as spent and nothing was audited.
-        (, , , uint256 spent, , , , ) = policyRegistry.policies(agent);
+        (, , , uint256 spent, , , , , ) = policyRegistry.policies(agent);
         assertEq(spent, 0);
         assertEq(auditLog.entryCount(), 0);
     }
