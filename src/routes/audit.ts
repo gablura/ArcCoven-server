@@ -55,7 +55,9 @@ export async function auditRoutes(app: FastifyInstance) {
     });
   });
 
-  app.get("/audit/export", { preHandler: optionalAuth() }, async (req, reply) => {
+  app.get<{
+    Querystring: { agent?: string; from?: string; to?: string };
+  }>("/audit/export", { preHandler: optionalAuth() }, async (req, reply) => {
     // Streams the caller's scoped audit trail as CSV, page by page.
     //
     // This used to be one unbounded findMany over an append-only table with
@@ -64,12 +66,25 @@ export async function auditRoutes(app: FastifyInstance) {
     // here multiplied by an export intent. Streaming keeps memory flat no
     // matter how large the export grows: each page is written to the socket
     // (respecting backpressure) and released before the next is fetched.
+    // DECISION (Step 4): export honours the same filters as GET /audit —
+    // what you see is what you export. An unfiltered export is still one
+    // click away (clear the filters), but a filtered view must never
+    // silently download the whole trail.
+    const { agent, from, to } = req.query;
     const scope = await scopedAuditWhere(req.operator?.orgId);
+    const whereAgent = agent ? { AND: [scope, { agent: agent.toLowerCase() }] } : scope;
+    const where = {
+      ...whereAgent,
+      timestamp: {
+        gte: from ? new Date(from) : undefined,
+        lte: to ? new Date(to) : undefined,
+      },
+    };
 
     // The first page is fetched BEFORE the response starts, so a failing
     // database surfaces as a normal 500 instead of a truncated 200 CSV.
     const firstRows = await prisma.event.findMany({
-      where: scope,
+      where,
       orderBy: [{ timestamp: "desc" }, { id: "desc" }],
       take: EXPORT_PAGE_SIZE,
     });
@@ -108,7 +123,7 @@ export async function auditRoutes(app: FastifyInstance) {
         // stable under concurrent writes, exactly like /audit's cursor.
         const last = rows[rows.length - 1]!;
         rows = await prisma.event.findMany({
-          where: scope,
+          where,
           orderBy: [{ timestamp: "desc" }, { id: "desc" }],
           take: EXPORT_PAGE_SIZE,
           cursor: { id: last.id },
