@@ -7,6 +7,7 @@ import { deploymentKey, resolveDeployment, resolveDeploymentForAgent, type Deplo
 import { paymentCheckpointName } from "../indexer/watchPaymentEvents.js";
 import { GrantMissingError, submitAsApprover, type SigningResult } from "../chain/signing.js";
 import { broadcastEvent } from "../ws/broadcast.js";
+import { notifyApprovalResolved } from "../notify/approvalWebhook.js";
 import { requireRole, optionalAuth } from "../auth/clerkAuth.js";
 import { productionGate } from "../auth/productionGate.js";
 import { limitQuerySchema, paginatedQuery } from "../db/pagination.js";
@@ -270,6 +271,7 @@ export async function approvalRoutes(app: FastifyInstance) {
       const { signing, agent, deployment } = await resolveRequest(requestId, req.operator, req.operator.maxApproval, "approvePending");
       await recordOperatorAction(req.operator, "approve", requestId.toString(), signing.txHash, signing);
       broadcastEvent({ type: "approval_resolved", requestId: requestId.toString(), decision: "approved", txHash: signing.txHash, by: req.operator.id, agent }, deployment);
+      notifyApprovalResolved({ organizationId: deployment.orgId, payload: { requestId: requestId.toString(), decision: "approved", agent, txHash: signing.txHash }, log: req.log });
       return reply.send({ txHash: signing.txHash, signer: signing.signer, via: signing.via, correlationId: req.correlationId });
     } catch (err) {
       if (err instanceof AlreadyResolvedError) {
@@ -299,6 +301,7 @@ export async function approvalRoutes(app: FastifyInstance) {
       const { signing, agent, deployment } = await resolveRequest(requestId, req.operator, req.operator.maxApproval, "rejectPending");
       await recordOperatorAction(req.operator, "reject", requestId.toString(), signing.txHash, signing);
       broadcastEvent({ type: "approval_resolved", requestId: requestId.toString(), decision: "rejected", txHash: signing.txHash, by: req.operator.id, agent }, deployment);
+      notifyApprovalResolved({ organizationId: deployment.orgId, payload: { requestId: requestId.toString(), decision: "rejected", agent, txHash: signing.txHash }, log: req.log });
       return reply.send({ txHash: signing.txHash, signer: signing.signer, via: signing.via, correlationId: req.correlationId });
     } catch (err) {
       if (err instanceof AlreadyResolvedError) {

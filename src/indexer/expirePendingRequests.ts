@@ -1,5 +1,6 @@
 import { prisma } from "../db/client.js";
 import { broadcastEvent } from "../ws/broadcast.js";
+import { notifyApprovalResolved } from "../notify/approvalWebhook.js";
 import { RESERVATION_TTL_SECONDS, listServedDeployments, type Deployment } from "../chain/orgContracts.js";
 
 /// Expiry handling for the approvals lifecycle (AGENTS_APPROVALS_AUDIT_
@@ -91,6 +92,11 @@ async function expireForDeployment(deployment: Deployment): Promise<number> {
       },
       deployment,
     );
+    notifyApprovalResolved({
+      organizationId: deployment.orgId,
+      payload: { requestId: row.requestId.toString(), decision: "rejected", agent: row.agent, reason: EXPIRED_REJECT_REASON },
+      log: { info: () => {}, error: (msg, err) => console.error(msg, err) },
+    });
   }
 
   return overdue.length;

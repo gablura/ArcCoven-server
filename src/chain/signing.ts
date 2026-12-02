@@ -6,6 +6,7 @@ import { ChainUnavailableError } from "./errors.js";
 import { serializeTx } from "./txQueue.js";
 import { isCircleConfigured } from "../auth/wallet.js";
 import { CircleError, executeContractAndWait } from "./circleExecution.js";
+import { AgentWalletNotProvisionedError } from "./errors.js";
 import { deploymentKey, type Deployment } from "./orgContracts.js";
 import { recordTxFailure } from "./txAlert.js";
 
@@ -233,27 +234,9 @@ export async function submitAsAgent(args: {
     }
   }
 
-  // Relayer fallback (Circle unconfigured or wallet not provisioned yet)
-  const queue = `agent:${deployment.chainId}:${walletAddress}`;
-  try {
-    const txHash = await serializeTx(queue, async () => {
-      await args.ensureUnresolved();
-      return deployment.approverWalletClient.writeContract({
-        address: deployment.spendGuard,
-        abi: spendGuardAbi,
-        functionName: "requestPayment" as const,
-        args: args.requestArgs as readonly [`0x${string}`, `0x${string}`, bigint],
-      });
-    });
-    return { txHash, signer: approverAddress, via: "relayer" };
-  } catch (err) {
-    if (err instanceof ChainUnavailableError) throw err;
-    recordTxFailure({ functionName: args.functionName, deployment: deploymentKey(deployment) });
-    const revertReason = err instanceof Error
-      ? (err as { shortMessage?: string; cause?: unknown }).shortMessage
-        ?? (err.cause instanceof Error ? err.cause.message : undefined)
-        ?? err.message
-      : String(err);
-    throw new ChainUnavailableError(`agent transaction ${args.functionName} failed: ${revertReason}`, { cause: err });
-  }
+  // No relayer fallback (Step 1 issue #3): SpendGuard requires
+  // msg.sender == agent, so a payment submitted from any other key always
+  // reverts on-chain. Fail fast and clearly instead of burning gas on a
+  // guaranteed revert disguised as chain_unavailable.
+  throw new AgentWalletNotProvisionedError(agentAddress);
 }
