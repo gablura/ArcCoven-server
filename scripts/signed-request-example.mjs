@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/// Reference client for Warden's HMAC request signing (replay protection).
+/// Reference client for ArcCoven's HMAC request signing (replay protection).
 ///
 /// Run directly:
 ///   node scripts/signed-request-example.mjs
@@ -33,7 +33,7 @@ function sha256Hex(input) {
 }
 
 /**
- * Fetch with Warden request signing headers.
+ * Fetch with ArcCoven request signing headers.
  * @param {string} method HTTP method
  * @param {string} path e.g. "/approvals?limit=50"
  * @param {string} apiKey the api key (same value sent as x-api-key / Bearer)
