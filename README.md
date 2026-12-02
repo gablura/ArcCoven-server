@@ -93,16 +93,7 @@ The server will start on `http://localhost:4000` by default.
 ```http
 GET /health
 ```
-Liveness only — returns `{ ok: true }` for load-balancer probes.
-
-```http
-GET /health/ready
-```
-Readiness — 200 only when the database is reachable, the RPC answers, and
-the global deployment's indexers are within 100 blocks of the chain head;
-otherwise 503 with per-check detail (`database`, `rpc`, `indexerPayments`,
-`indexerPolicies`). `/status` is the richer operator view (indexer lag,
-near-cap agents, relayer wallet gas with a `lowGas` flag under 5 USDC).
+Returns server health status.
 
 ### Agents
 
@@ -180,6 +171,28 @@ Returns audit log events with optional filtering by agent and date range.
 GET /audit/export
 ```
 Exports all audit events as CSV file for compliance.
+
+### Payments (agent-facing API)
+
+```http
+POST /payments
+```
+
+Submits a payment as an agent. The policy decides the outcome — the response is always one of three documented shapes, each with the same error format (`{ error, message }`) on failure:
+
+| Outcome | Response |
+| --- | --- |
+| Approved (settled immediately) | `{ requestId: "0", status: "approved", txHash }` |
+| Escalated (needs a human) | `{ requestId, status: "escalated", txHash }` |
+| Blocked by policy | `{ requestId: "0", status: "blocked", reason }` |
+
+**Authentication** — one of:
+- An operator session (Clerk / scoped token / operator API key), or
+- A **per-agent API key**: `x-api-key: ac_agent_...` (or `Authorization: Bearer ac_agent_...`). A key can only submit payments for its own agent. Admins create keys with `POST /agents/:address/api-keys` (the key is shown **once**), list them with `GET`, and revoke with `DELETE /agents/:address/api-keys/:keyId`.
+
+**Idempotency** — agent-key callers MUST send an `Idempotency-Key` header. A retry with the same key and body returns the original response without submitting again; the same key with a different body is a `409`. Rate limit: 30 requests/minute per agent key.
+
+**Webhooks** — when an escalated payment is resolved (approved, rejected, or expired), the server POSTs a signed `approval_resolved` event to the organization's endpoint. Configure it with `PUT /orgs/webhook` (admin; returns the signing secret once). Verify deliveries via `x-arccoven-signature` = HMAC-SHA256(secret, `${x-arccoven-timestamp}.${body}`).
 
 ### WebSocket
 ```http
