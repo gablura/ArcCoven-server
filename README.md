@@ -1,6 +1,6 @@
 # ArcCoven Server
 
-Fastify API server for the ArcCoven governance and visibility layer for AI agent spending. This server provides the REST API and WebSocket connections for the ArcCoven dashboard, serving data from PostgreSQL while maintaining a live connection to the Arc blockchain via chain event indexers.
+Fastify API server for the ArcCoven governance and visibility layer for AI agent spending. This server provides the REST API and WebSocket connections for the Warden dashboard, serving data from PostgreSQL while maintaining a live connection to the Arc blockchain via chain event indexers.
 
 ## 🏗️ Architecture
 
@@ -28,7 +28,7 @@ Agent Payment → Smart Contracts → Chain Events → Indexer → PostgreSQL �
 - Node.js 18+ 
 - PostgreSQL 14+
 - Arc blockchain RPC access
-- Deployed ArcCoven smart contracts
+- Deployed Warden smart contracts
 
 ## 🚀 Quick Start
 
@@ -43,59 +43,28 @@ Copy the example environment file and configure:
 cp .env.example .env
 ```
 
-Required environment variables (full list with explanations in `.env.example` —
-copy it and fill every value; a fresh setup following only this README must be
-able to start):
-
+Required environment variables:
 ```bash
-# Server
+# Server Configuration
 PORT=4000
 CORS_ORIGIN=http://localhost:3000
 
-# Database (Prisma reads this directly)
-DATABASE_URL=postgresql://user:password@localhost:5432/arccoven?schema=public
+# Database
+DATABASE_URL=postgresql://user:password@localhost:5432/arccoven
 
-# Arc blockchain (testnet shown; mainnet is chain 5042)
+# Arc Blockchain
 ARC_RPC_URL=https://arc-testnet.circle.com
 ARC_CHAIN_ID=5042002
-ARC_RPC_FALLBACK_URLS=            # optional, comma-separated backup RPCs
 
-# Deployed contract addresses
+# Deployed Contract Addresses
 POLICY_REGISTRY_ADDRESS=0x...
 SPEND_GUARD_ADDRESS=0x...
 AUDIT_LOG_ADDRESS=0x...
 
-# Server-held keys (never commit; never reuse one key for both roles)
+# Wallet Keys (never commit these)
 ADMIN_PRIVATE_KEY=0x...
 APPROVER_PRIVATE_KEY=0x...
-
-# API-key auth for service callers (role:label:key — see scripts/generate-api-keys.mjs)
-WARDEN_API_KEYS=
-WARDEN_NETWORK=testnet
-
-# Request signing / replay protection (set at least one enforcement option)
-REQUIRE_SIGNED_REQUESTS=false
-UNSIGNED_REQUESTS_ALLOWED_UNTIL=
-
-# Human auth — Clerk (without CLERK_SECRET_KEY, human sign-in is disabled)
-CLERK_SECRET_KEY=
-CLERK_WEBHOOK_SECRET=
-
-# Circle wallets for human users (without these, wallets report `unavailable`)
-CIRCLE_API_KEY=
-CIRCLE_ENTITY_SECRET=
-CIRCLE_WALLET_SET_ID=
-CIRCLE_BLOCKCHAIN=
-CIRCLE_USDC_TOKEN_ID=
-
-# JWT signing key for org-scoped session tokens (always required)
-JWT_SECRET=
 ```
-
-> Legacy names: `WARDEN_API_KEYS` and `WARDEN_NETWORK` keep their original
-> "Warden" names because the running code reads them under those names.
-> Renaming them is a coordinated code + deployment change, tracked in
-> `AGENTS.md` (rename inventory) — do not rename them in config alone.
 
 ### 3. Set Up Database
 ```bash
@@ -124,7 +93,16 @@ The server will start on `http://localhost:4000` by default.
 ```http
 GET /health
 ```
-Returns server health status.
+Liveness only — returns `{ ok: true }` for load-balancer probes.
+
+```http
+GET /health/ready
+```
+Readiness — 200 only when the database is reachable, the RPC answers, and
+the global deployment's indexers are within 100 blocks of the chain head;
+otherwise 503 with per-check detail (`database`, `rpc`, `indexerPayments`,
+`indexerPolicies`). `/status` is the richer operator view (indexer lag,
+near-cap agents, relayer wallet gas with a `lowGas` flag under 5 USDC).
 
 ### Agents
 
@@ -134,13 +112,6 @@ timestamps) and payment history, because the indexed spend counter is never
 rolled over at the UTC day boundary and would report yesterday's total against
 today's cap. If the chain can't be read the route answers
 `503 { "error": "chain_unavailable" }` instead of falling back to stale values.
-
-```http
-POST /agents
-```
-Registers an agent (creates its Circle wallet, then sets its policy on-chain).
-Money-moving route: requires per-person credentials (Clerk session, scoped
-token, or API key).
 
 ```http
 GET /agents
@@ -210,45 +181,6 @@ GET /audit/export
 ```
 Exports all audit events as CSV file for compliance.
 
-### Auth & Organizations
-```http
-POST /auth/token            Exchange credentials for a short-lived org-scoped session token
-GET  /auth/me               Current human user
-PATCH /auth/me/external-wallet
-POST /auth/me/wallet        Provision the user's embedded Circle wallet
-GET  /auth/orgs             Organizations the user belongs to
-POST /auth/orgs             Create an organization
-GET  /auth/users            Members of the current organization
-GET  /auth/invites/pending
-POST /auth/ws-ticket        One-time ticket for the WebSocket connection
-```
-All data routes are scoped by organization: the client sends
-`x-organization-id` and the server only returns rows belonging to that org.
-
-### Payments
-Agent payment submission and payment history routes live in
-`src/routes/payments.ts`. A submitted payment is checked against the agent's
-on-chain policy and ends in one of three outcomes: settled, blocked (with
-reason), or escalated into the approvals queue.
-
-### Approval signing
-Approval and rejection are authenticated per person (Clerk session, scoped
-token, or API key), and the authenticated identity is recorded with the
-decision in `OperatorAction`. The on-chain resolution transaction is
-submitted by the server's approver wallet (`APPROVER_PRIVATE_KEY`).
-
-### Status
-```http
-GET /status
-```
-Indexer and service status.
-
-### Webhooks
-```http
-POST /webhooks/clerk
-```
-Clerk user/organization events (signature verified with `CLERK_WEBHOOK_SECRET`).
-
 ### WebSocket
 ```http
 WS /ws
@@ -265,18 +197,15 @@ Real-time updates for payment events and approval resolutions.
 
 ## 🗄️ Database Schema
 
-### Tables (Prisma models)
-- **Agent** / **Allowlist**: agent metadata and counterparty permissions (caps and spend live on-chain)
-- **Event**: payment decisions indexed from SpendGuard
-- **PendingRequest**: escalated payments awaiting approval
-- **IndexerCheckpoint** / **ProcessedLog**: indexer progress and idempotency records
-- **User** / **Organization** / **Membership** / **Invitation**: human accounts and org scoping
-- **OperatorAction**: recorded operator/approver decisions
-- **SignatureNonce**: replay-protection nonces for signed requests
+### Tables
+- **agents**: Agent policies and spend tracking
+- **events**: Payment decisions from SpendGuard
+- **pending_requests**: Escalated payments awaiting approval
+- **allowlist**: Agent counterparty permissions
 
 ### Key Features
 - USDC amounts stored as BigInt (6 decimals) to avoid precision loss
-- Spend totals are read live from `PolicyRegistry` on every request; the indexed counter is never rolled over at the UTC day boundary, so it is used for history, not for today's totals
+- Daily spend tracking with automatic reset
 - Indexed queries for performance
 
 ## 🔧 Development
@@ -313,16 +242,11 @@ npm run db:studio    # Open Prisma Studio
 
 ## 🧪 Testing
 
-- **Smart contracts** (in `contracts/`): Foundry test suite — run `forge test`
-  there. This is the project's automated test coverage today.
-- **API server**: there is no automated TypeScript test suite yet. Behaviour
-  that must hold (auth, org scoping, replay protection, reservation
-  lifecycle) is verified manually against a dedicated low-cap test agent;
-  results are recorded during the verification sprint (see the execution
-  order, Step 1).
-- **Indexer resilience** (by design): individual event-processing errors are
-  logged but don't crash the indexer; the server keeps running if an indexer
-  fails to start; WebSocket broadcasts tolerate disconnected clients.
+The server includes comprehensive error handling for the chain event indexers to ensure resilience:
+
+- Individual event processing errors are logged but don't crash the indexer
+- Server continues running even if indexers fail to start
+- WebSocket broadcasts include error handling for disconnected clients
 
 ## 🔌 Chain Integration
 
@@ -415,45 +339,6 @@ npm start
 # Review server logs for specific errors
 ```
 
-### Auth & Organizations
-```http
-POST /auth/token            Exchange credentials for a short-lived org-scoped session token
-GET  /auth/me               Current human user
-PATCH /auth/me/external-wallet
-POST /auth/me/wallet        Provision the user's embedded Circle wallet
-GET  /auth/orgs             Organizations the user belongs to
-POST /auth/orgs             Create an organization
-GET  /auth/users            Members of the current organization
-GET  /auth/invites/pending
-POST /auth/ws-ticket        One-time ticket for the WebSocket connection
-```
-All data routes are scoped by organization: the client sends
-`x-organization-id` and the server only returns rows belonging to that org.
-
-### Payments
-Agent payment submission and payment history routes live in
-`src/routes/payments.ts`. A submitted payment is checked against the agent's
-on-chain policy and ends in one of three outcomes: settled, blocked (with
-reason), or escalated into the approvals queue.
-
-### Approval signing
-Approval and rejection are authenticated per person (Clerk session, scoped
-token, or API key), and the authenticated identity is recorded with the
-decision in `OperatorAction`. The on-chain resolution transaction is
-submitted by the server's approver wallet (`APPROVER_PRIVATE_KEY`).
-
-### Status
-```http
-GET /status
-```
-Indexer and service status.
-
-### Webhooks
-```http
-POST /webhooks/clerk
-```
-Clerk user/organization events (signature verified with `CLERK_WEBHOOK_SECRET`).
-
 ### WebSocket Connection Issues
 ```bash
 # Verify CORS_ORIGIN matches frontend
@@ -465,7 +350,8 @@ Clerk user/organization events (signature verified with `CLERK_WEBHOOK_SECRET`).
 
 ### Known Limitations
 - Spend records only at settlement time (not escalation time)
-- Escalation reservations (`activeReserved` / `reservedUntil`) are implemented to stop two large pending requests from both passing the daily-cap check; the full lifecycle (create, convert on approve, release on reject) is a Step 1 verification item
+- Two large pending requests could both pass daily cap check before resolution
+- Auth middleware needed for policy/approval routes
 - Arc network values should be verified against official docs
 
 ### Performance Considerations
@@ -476,8 +362,8 @@ Clerk user/organization events (signature verified with `CLERK_WEBHOOK_SECRET`).
 
 ## 🔗 Related Projects
 
-- **[ArcCoven-client](https://github.com/gablura/ArcCoven-client)**: Next.js dashboard frontend
-- **Smart contracts**: in this repo, under [`contracts/`](contracts/)
+- **[warden-client](../warden-client)**: Next.js dashboard frontend
+- **[warden-contracts](../contracts)**: Smart contracts for Arc blockchain
 
 ## 📄 License
 
