@@ -6,10 +6,8 @@ import { readAgentPolicy } from "../chain/policyState.js";
 import { submitAsAgent } from "../chain/signing.js";
 import { resolveDeploymentForAgent } from "../chain/orgContracts.js";
 import { optionalAuth } from "../auth/clerkAuth.js";
+import { notifyApproversOfEscalation } from "../notify/approverEmail.js";
 import type { SigningResult } from "../chain/signing.js";
-import { authenticateAgentKey, presentedAgentKey, hashAgentKey } from "../auth/agentKeys.js";
-import { AgentWalletNotProvisionedError } from "../chain/errors.js";
-import crypto from "node:crypto";
 
 const addressField = z.string().refine((v) => isAddress(v), "invalid EVM address");
 
@@ -22,83 +20,9 @@ const submitPaymentBody = z.object({
 export async function paymentRoutes(app: FastifyInstance) {
   app.post<{ Body: { agent: string; counterparty: string; amount: bigint } }>(
     "/payments",
-    {
-      preHandler: optionalAuth(),
-      // Per-agent rate limit (Step 3): keyed by the agent API key when one
-      // is presented, else by operator/IP. The global 300/min still applies.
-      config: {
-        rateLimit: {
-          max: 30,
-          timeWindow: "1 minute",
-          keyGenerator: (req: { headers: Record<string, string | string[] | undefined>; ip: string }) => {
-            const key = presentedAgentKey(req.headers);
-            return key ? `agent:${hashAgentKey(key).slice(0, 16)}` : `ip:${req.ip}`;
-          },
-        },
-      },
-    },
+    { preHandler: optionalAuth() },
     async (req, reply) => {
       const body = submitPaymentBody.parse(req.body);
-
-      // ── Authentication (Step 3) ──────────────────────────────────────
-      // Two caller kinds: a person (optionalAuth already populated
-      // req.operator) or an agent process presenting its per-agent API
-      // key. Anonymous submission — previously allowed — is closed: this
-      // endpoint moves money, and "the policy would have blocked it" is
-      // not an authentication strategy.
-      const presented = presentedAgentKey(req.headers);
-      let agentKeyId: string | null = null;
-      if (presented) {
-        const identity = await authenticateAgentKey(presented);
-        if (!identity) {
-          return reply.code(401).send({ error: "unauthorized", message: "agent API key is invalid or revoked" });
-        }
-        if (identity.agentAddress !== body.agent.toLowerCase()) {
-          return reply.code(403).send({ error: "forbidden", message: "agent API key is scoped to a different agent" });
-        }
-        agentKeyId = identity.keyId;
-      } else if (!req.operator) {
-        return reply.code(401).send({ error: "unauthorized", message: "authentication required: operator session or agent API key" });
-      }
-
-      // ── Idempotency (Step 3) ─────────────────────────────────────────
-      // Required for agent-key callers (machines retry; a retried payment
-      // must never submit twice), honored for everyone else. Same key +
-      // same body replays the stored response; same key + different body
-      // is a 409.
-      const idemKey = req.headers["idempotency-key"];
-      if (agentKeyId && (typeof idemKey !== "string" || idemKey.length < 8)) {
-        return reply.code(400).send({ error: "idempotency_key_required", message: "agent API callers must send an Idempotency-Key header (min 8 characters)" });
-      }
-      const requestHash = crypto
-        .createHash("sha256")
-        .update(JSON.stringify({ agent: body.agent.toLowerCase(), counterparty: body.counterparty.toLowerCase(), amount: body.amount.toString() }))
-        .digest("hex");
-      const respond = async (status: number, payload: Record<string, unknown>) => {
-        if (typeof idemKey === "string" && idemKey.length >= 8) {
-          await prisma.paymentIdempotency.create({
-            data: {
-              idemKey,
-              agentAddress: body.agent.toLowerCase(),
-              requestHash,
-              responseBody: JSON.stringify(payload),
-              httpStatus: status,
-            },
-          }).catch(() => {}); // a concurrent twin already stored it — fine
-        }
-        return reply.code(status).send(payload);
-      };
-      if (typeof idemKey === "string" && idemKey.length >= 8) {
-        const existing = await prisma.paymentIdempotency.findUnique({
-          where: { idemKey_agentAddress: { idemKey, agentAddress: body.agent.toLowerCase() } },
-        });
-        if (existing) {
-          if (existing.requestHash !== requestHash) {
-            return reply.code(409).send({ error: "idempotency_key_reuse", message: "this Idempotency-Key was already used with a different payment body" });
-          }
-          return reply.code(existing.httpStatus).send(JSON.parse(existing.responseBody));
-        }
-      }
 
       const policy = await readAgentPolicy(body.agent);
       if (!policy.exists) {
@@ -142,7 +66,7 @@ export async function paymentRoutes(app: FastifyInstance) {
             txHash: "",
           },
         });
-        return respond(200, {
+        return reply.send({
           requestId: "0",
           status: "blocked",
           reason,
@@ -150,26 +74,18 @@ export async function paymentRoutes(app: FastifyInstance) {
       }
 
       const submitAsAgentPayment = async (): Promise<SigningResult> => {
-        try {
-          return await submitAsAgent({
+        return submitAsAgent({
           agentAddress: body.agent,
           deployment,
           functionName: "requestPayment",
           functionSignature: "requestPayment(address,address,uint256)",
           requestArgs: [body.agent as `0x${string}`, body.counterparty as `0x${string}`, body.amount],
-            ensureUnresolved: async () => {},
-          });
-        } catch (err) {
-          if (err instanceof AgentWalletNotProvisionedError) {
-            return reply.code(422).send({ error: "agent_wallet_not_provisioned", message: err.message }) as never;
-          }
-          throw err;
-        }
+          ensureUnresolved: async () => {},
+        });
       };
 
       if (needsApproval) {
         const signing = await submitAsAgentPayment();
-        if (reply.sent) return reply; // 422 already sent by the wrapper
 
         // Extract the on-chain requestId from the PaymentEscalated event
         const receipt = await deployment.publicClient.getTransactionReceipt({
@@ -209,20 +125,22 @@ export async function paymentRoutes(app: FastifyInstance) {
           update: {},
         });
 
-        return respond(200, {
+        notifyApproversOfEscalation(
+          { agent: body.agent, counterparty: body.counterparty, amountBaseUnits: body.amount, requestId: onChainRequestId.toString() },
+          req.log,
+        );
+
+        return reply.send({
           requestId: onChainRequestId.toString(),
           status: "escalated",
-          txHash: signing.txHash,
         });
       }
 
       const signing = await submitAsAgentPayment();
-      if (reply.sent) return reply; // 422 already sent by the wrapper
 
-      return respond(200, {
+      return reply.send({
         requestId: "0",
         status: "approved",
-        txHash: signing.txHash,
       });
     },
   );

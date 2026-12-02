@@ -73,6 +73,18 @@ const schema = z.object({
   // (exploration); on mainnet the production gate requires verified orgs.
   WARDEN_NETWORK: z.enum(["testnet", "mainnet"]).default("testnet"),
 
+  // Approver email notifications (Step 4). APPROVER_ALERT_EMAILS is a
+  // comma-separated recipient list for escalation alerts. SMTP_URL enables
+  // real delivery (any SMTP provider: SES, Resend, Gmail, ...); without it,
+  // alerts are written to the structured log only, so a deployment never
+  // silently believes email is on when it is not.
+  APPROVER_ALERT_EMAILS: z
+    .string()
+    .transform((v) => (v.trim() === "" ? [] : v.split(",").map((s) => s.trim()).filter(Boolean)))
+    .optional(),
+  SMTP_URL: z.string().optional(),
+  SMTP_FROM: z.string().default("ArcCoven <alerts@arccoven.local>"),
+
   // Clerk — human auth (Google OAuth, org management, roles).
   CLERK_SECRET_KEY: z.string().optional(),
   CLERK_WEBHOOK_SECRET: z.string().optional(),
