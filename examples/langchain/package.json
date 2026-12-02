@@ -1,0 +1,1 @@
+{"dependencies":{"@arccoven/sdk":"file:../../sdk","@langchain/core":"^0.3.0","zod":"^3.23.0"},"name":"arccoven-example-langchain","private":true,"type":"module","version":"0.0.0"}
