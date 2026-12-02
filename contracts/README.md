@@ -1,6 +1,6 @@
-# Warden Smart Contracts
+# ArcCoven Smart Contracts
 
-Smart contracts for the Warden governance and visibility layer for AI agent spending.
+Smart contracts for the ArcCoven governance and visibility layer for AI agent spending.
 
 ## Project Structure
 

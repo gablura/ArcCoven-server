@@ -1,9 +1,9 @@
 ---
 name: warden-backend
-description: The authoritative backend pattern for Warden — the eight-layer module structure, concurrency-safe spend evaluation, the fail-closed error doctrine, webhook idempotency, the settlement-adapter boundary, and Redis/security/deployment conventions. Use this whenever writing, editing, or reviewing any Warden backend code — a route, controller, service, query/mutation function, a new module, a Prisma schema change, a webhook handler, or anything touching the policy engine, credentials, or audit log. This governs correctness in a codebase where a bug means real money moves incorrectly, not just a wrong UI state — treat every rule here as load-bearing, not stylistic.
+description: The authoritative backend pattern for ArcCoven — the eight-layer module structure, concurrency-safe spend evaluation, the fail-closed error doctrine, webhook idempotency, the settlement-adapter boundary, and Redis/security/deployment conventions. Use this whenever writing, editing, or reviewing any ArcCoven backend code — a route, controller, service, query/mutation function, a new module, a Prisma schema change, a webhook handler, or anything touching the policy engine, credentials, or audit log. This governs correctness in a codebase where a bug means real money moves incorrectly, not just a wrong UI state — treat every rule here as load-bearing, not stylistic.
 ---
 
-# Warden Backend
+# ArcCoven Backend
 
 ## What this codebase actually is
 

@@ -179,7 +179,7 @@ model User {
 // Multi-tenancy: Organizations + Memberships
 // ---------------------------------------------------------------------------
 
-/// A company/team using Warden. Owns its own agents and policies.
+/// A company/team using ArcCoven. Owns its own agents and policies.
 /// The `verified` flag gates production/mainnet access — testnet is
 /// available immediately, real money requires review.
 model Organization {

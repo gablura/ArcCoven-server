@@ -1,4 +1,4 @@
-# Security Checklist - Warden Project
+# Security Checklist - ArcCoven
 
 ## ✅ Protected Files (Gitignored)
 
@@ -162,7 +162,7 @@ If sensitive files were accidentally committed:
 
 ## 🚀 Mainnet Go-Live Checklist (hardening review — remaining items)
 
-Every box checked is a precondition for pointing Warden at real money:
+Every box checked is a precondition for pointing ArcCoven at real money:
 
 - [ ] **`forge test` re-run green (97 tests)** — forge must be reinstalled first (see §5.4 note above).
 - [ ] **Slither re-run with 0 findings** after the last contract edit.
