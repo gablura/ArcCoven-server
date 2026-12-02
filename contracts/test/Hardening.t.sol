@@ -14,6 +14,9 @@ import {MockUSDC} from "./SpendGuard.t.sol";
 /// The guard target is set after construction because guard and token
 /// reference each other circularly.
 contract ReentrantUSDC {
+    // SpendGuard v2 asserts decimals() == 6 at deploy time — a realistic
+    // USDC stand-in must answer it, malicious or not.
+    uint8 public constant decimals = 6;
     SpendGuard public guard;
     mapping(address => uint256) public balanceOf;
     mapping(address => mapping(address => uint256)) public allowance;
@@ -126,7 +129,7 @@ contract HardeningTest is Test {
         vm.expectRevert(bytes("USDC settlement failed"));
         guard.requestPayment(agent, counterparty, 10 * SIX);
 
-        (, , , uint256 spent, , , , ) = policyRegistry.policies(agent);
+        (, , , uint256 spent, , , , , ) = policyRegistry.policies(agent);
         assertEq(spent, 0, "spend must roll back with the reverted settlement");
         assertEq(auditLog.entryCount(), 0, "audit must roll back with the reverted settlement");
     }
@@ -142,7 +145,7 @@ contract HardeningTest is Test {
         // Well inside the agent's own caps; only the global ceiling limits it.
         vm.prank(agent);
         spendGuard.requestPayment(agent, counterparty, 100 * SIX);
-        (, , , uint256 spent, , , , ) = policyRegistry.policies(agent);
+        (, , , uint256 spent, , , , , ) = policyRegistry.policies(agent);
         assertEq(spent, 100 * SIX);
 
         // 100 spent + 100 more = 200 > 150 global: blocked even though the
@@ -150,7 +153,7 @@ contract HardeningTest is Test {
         vm.prank(agent);
         uint256 requestId = spendGuard.requestPayment(agent, counterparty, 100 * SIX);
         assertEq(requestId, 0, "should be blocked by the global ceiling");
-        (, , , uint256 spentAfter, , , , ) = policyRegistry.policies(agent);
+        (, , , uint256 spentAfter, , , , , ) = policyRegistry.policies(agent);
         assertEq(spentAfter, 100 * SIX, "blocked payment must not record spend");
 
         // Global counter resets on the UTC day boundary like per-agent ones.
@@ -215,7 +218,7 @@ contract HardeningTest is Test {
         (, , , uint256 effectiveAt) = policyRegistry.pendingPolicy(agent);
         assertTrue(effectiveAt != 0, "increase should be scheduled");
 
-        (uint256 capNow, , , , , , , ) = policyRegistry.policies(agent);
+        (uint256 capNow, , , , , , , , ) = policyRegistry.policies(agent);
         assertEq(capNow, 100 * SIX, "current cap must stay until applied");
 
         // Old (lower) caps keep enforcing before the delay elapses — a
@@ -233,7 +236,7 @@ contract HardeningTest is Test {
         vm.warp(effectiveAt + 1);
         policyRegistry.applyPolicy(agent); // called from the test, not the admin
 
-        (uint256 capAfter, , , , , , , ) = policyRegistry.policies(agent);
+        (uint256 capAfter, , , , , , , , ) = policyRegistry.policies(agent);
         assertEq(capAfter, 200 * SIX);
         vm.prank(agent);
         uint256 requestId = spendGuard.requestPayment(agent, counterparty, 120 * SIX);
@@ -247,7 +250,7 @@ contract HardeningTest is Test {
         (, , , uint256 effectiveAt) = policyRegistry.pendingPolicy(agent);
         assertEq(effectiveAt, 0, "decreases must not be scheduled");
 
-        (uint256 cap, , , , , , , ) = policyRegistry.policies(agent);
+        (uint256 cap, , , , , , , , ) = policyRegistry.policies(agent);
         assertEq(cap, 50 * SIX, "decrease applies immediately");
     }
 
@@ -259,7 +262,7 @@ contract HardeningTest is Test {
 
         vm.expectRevert(bytes("no scheduled policy change"));
         policyRegistry.applyPolicy(agent);
-        (uint256 cap, , , , , , , ) = policyRegistry.policies(agent);
+        (uint256 cap, , , , , , , , ) = policyRegistry.policies(agent);
         assertEq(cap, 100 * SIX, "cancelled increase must never apply");
     }
 
@@ -281,7 +284,7 @@ contract HardeningTest is Test {
         uint256 requestA = spendGuard.requestPayment(agent, counterparty, 60 * SIX);
         assertTrue(requestA != 0, "first escalation should reserve and queue");
 
-        (, , , , , , uint256 reserved, ) = policyRegistry.policies(agent);
+        (, , , , , , uint256 reserved, , ) = policyRegistry.policies(agent);
         assertEq(reserved, 60 * SIX, "escalation must reserve headroom");
 
         // The second escalation collides with the live reservation (60+60>100):
@@ -296,7 +299,7 @@ contract HardeningTest is Test {
         // spend rather than double-counting.
         vm.prank(approver);
         spendGuard.approvePending(requestA);
-        (, , , uint256 spent, , , uint256 reservedAfter, ) = policyRegistry.policies(agent);
+        (, , , uint256 spent, , , uint256 reservedAfter, , ) = policyRegistry.policies(agent);
         assertEq(spent, 60 * SIX, "approval converts the reservation into spend");
         assertEq(reservedAfter, 0, "approval releases the reservation");
     }
@@ -333,7 +336,7 @@ contract HardeningTest is Test {
         uint256 second = spendGuard.requestPayment(agent, counterparty, 60 * SIX); // 60+60 > 100
         assertEq(second, 0, "second payment must be blocked by the pre-filter");
 
-        (, , , uint256 spent, , , , ) = policyRegistry.policies(agent);
+        (, , , uint256 spent, , , , , ) = policyRegistry.policies(agent);
         assertEq(spent, 60 * SIX, "only the first payment's spend is recorded");
     }
 }

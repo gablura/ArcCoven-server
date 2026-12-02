@@ -25,8 +25,17 @@ interface IAuditLog {
 /// native asset and is exposed through a canonical ERC-20 interface at
 /// 0x3600000000000000000000000000000000000000 with 6 decimals — a standard
 /// token that returns a bool from transferFrom, which is all settlement needs.
+///
+/// DECIMALS (contract v2, Step 5): Arc carries ONE USDC balance at TWO
+/// scales — the native representation (eth_getBalance, msg.value) is 18
+/// decimals; this ERC-20 interface is 6. Every amount in SpendGuard and
+/// PolicyRegistry is a 6-decimal ERC-20 unit. The scales differ by 10^12,
+/// so confusing them is the single most dangerous integration error on
+/// Arc; the constructor asserts decimals() == 6 so a wrong-scale token
+/// can never be wired in silently.
 interface IERC20 {
     function transferFrom(address from, address to, uint256 amount) external returns (bool);
+    function decimals() external view returns (uint8);
 }
 
 /// @notice The gate every agent payment passes through. Deploy this as
@@ -76,6 +85,7 @@ contract SpendGuard is AccessControlLite, ReentrancyGuard {
     }
 
     constructor(address admin_, address registry_, address auditLog_, address usdc_) AccessControlLite(admin_) {
+        require(IERC20(usdc_).decimals() == 6, "USDC must use the 6-decimal ERC-20 interface");
         registry = IPolicyRegistry(registry_);
         auditLog = IAuditLog(auditLog_);
         usdc = IERC20(usdc_);

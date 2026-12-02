@@ -53,6 +53,12 @@ contract PolicyRegistry is AccessControlLite {
         // --- escalation-time reservation (see hardening notes above) ---
         uint256 activeReserved;        // sum of live escalation reservations
         uint256 reservedUntil;         // newest reservation's expiry timestamp
+        // --- contract v2 (Step 5): real per-agent pause ---
+        // Until now "pause" was a UI stopgap (zero the caps). A dedicated
+        // flag is unambiguous (zero caps can also be a deliberate policy),
+        // reversible without losing the cap values, and enforceable at
+        // every entry point below.
+        bool paused;
     }
 
     /// @notice A scheduled cap increase. Inert until effectiveAt passes and
@@ -98,6 +104,7 @@ contract PolicyRegistry is AccessControlLite {
     event PolicyChangeCancelled(address indexed agent);
     event AllowlistUpdated(address indexed agent, address indexed counterparty, bool allowed);
     event GlobalDailyCapSet(uint256 cap);
+    event AgentPaused(address indexed agent, bool paused);
     event SpendReserved(address indexed agent, uint256 indexed requestId, uint256 amount, uint256 expiresAt);
     event SpendReservationReleased(address indexed agent, uint256 indexed requestId, uint256 amount);
 
@@ -162,6 +169,19 @@ contract PolicyRegistry is AccessControlLite {
         emit PolicySet(agent, dailyCap, perTxCap, escalationThreshold);
     }
 
+    /// @notice Freeze or unfreeze ONE agent (contract v2). Immediate, and
+    /// independent of the agent's caps — unpausing restores the exact
+    /// policy that was in force. While paused: checkPolicy blocks every
+    /// new payment, reserve refuses new escalations, and recordSpend
+    /// refuses settlement of already-queued requests (approvers can still
+    /// reject them to empty the queue).
+    function setAgentPaused(address agent, bool paused_) external onlyAdmin {
+        Policy storage p = policies[agent];
+        require(p.exists, "no policy for agent");
+        p.paused = paused_;
+        emit AgentPaused(agent, paused_);
+    }
+
     function setAllowlist(address agent, address counterparty, bool allowed) external onlyAdmin {
         allowlist[agent][counterparty] = allowed;
         emit AllowlistUpdated(agent, counterparty, allowed);
@@ -181,6 +201,7 @@ contract PolicyRegistry is AccessControlLite {
     function reserve(address agent, uint256 requestId, uint256 amount) external onlyGuard {
         Policy storage p = policies[agent];
         require(p.exists, "no policy for agent");
+        require(!p.paused, "agent paused");
 
         uint256 today = block.timestamp / 1 days;
         if (p.lastResetDay != today) {
@@ -256,6 +277,7 @@ contract PolicyRegistry is AccessControlLite {
         Policy memory p = policies[agent];
 
         if (!p.exists) return (false, false, "no policy for agent");
+        if (p.paused) return (false, false, "agent paused");
         if (!allowlist[agent][counterparty]) return (false, false, "counterparty not allowlisted");
         if (amount > p.perTxCap) return (false, false, "exceeds per-tx cap");
 
@@ -293,6 +315,7 @@ contract PolicyRegistry is AccessControlLite {
     function recordSpend(address agent, uint256 amount) external onlyGuard {
         Policy storage p = policies[agent];
         require(p.exists, "no policy for agent");
+        require(!p.paused, "agent paused");
 
         uint256 today = block.timestamp / 1 days;
         if (p.lastResetDay != today) {
